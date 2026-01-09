@@ -2,7 +2,7 @@
 
 A comprehensive Linear Programming (LP) optimization model for multi-period supply chain network flow and inventory optimization using PuLP.
 
-## 🚀 Features
+## Features
 
 - **Multi-Period Optimization**: Optimize production, transportation, and inventory across multiple time periods
 - **Network Flow**: Handle complex supply chain networks with Industrial Units (IU) and Distribution Hubs (GU)
@@ -10,12 +10,12 @@ A comprehensive Linear Programming (LP) optimization model for multi-period supp
 - **Professional Web Interface**: Clean, modern Streamlit-based frontend
 - **Comprehensive Results**: Detailed solution analysis with charts and exports
 
-## 📋 Requirements
+## Requirements
 
 - Python 3.8+
 - Required packages (see `requirements.txt`)
 
-## 🛠️ Installation
+## Installation
 
 1. **Clone or download this repository**
 
@@ -24,7 +24,7 @@ A comprehensive Linear Programming (LP) optimization model for multi-period supp
    pip install -r requirements.txt
    ```
 
-## 💻 Usage
+## Usage
 
 ### Option 1: Web Interface (Recommended)
 
@@ -37,11 +37,11 @@ streamlit run app.py
 Then open your browser to `http://localhost:8501`
 
 **Features:**
-- 📁 Upload Excel file via drag-and-drop
-- 📊 View data overview and summary
-- ⚡ Run optimization with progress tracking
-- 📈 Interactive results with charts
-- 📥 Download solutions as Excel or CSV
+- Upload Excel file via drag-and-drop
+- View data overview and summary
+- Run optimization with progress tracking
+- Interactive results with charts
+- Download solutions as Excel or CSV
 
 ### Option 2: Command Line
 
@@ -81,7 +81,7 @@ if status == 'Optimal':
     model.export_solution_to_excel("solution.xlsx")
 ```
 
-## 📊 Excel File Format
+## Excel File Format
 
 Your Excel file must contain these sheets (exact names):
 
@@ -96,7 +96,7 @@ Your Excel file must contain these sheets (exact names):
 
 See `create_test_data.py` for example data structure.
 
-## 🎯 Model Components
+## Model Components
 
 ### Decision Variables
 - **Production**: `P[iu, t]` - Production quantity at IU i in time t
@@ -117,7 +117,7 @@ Minimize total cost:
 - Transport costs (freight + handling)
 - Large penalty for unmet demand
 
-## 📈 Output
+## Output
 
 The model generates:
 - **Solution Summary**: Key metrics and statistics
@@ -127,7 +127,7 @@ The model generates:
 - **Unmet Demand**: Locations with unmet demand (if any)
 - **Excel Export**: Complete solution in Excel format
 
-## 🧪 Testing
+## Testing
 
 Run the test suite:
 ```bash
@@ -139,7 +139,7 @@ Or quick test:
 python test_model.py quick
 ```
 
-## 📁 Project Structure
+## Project Structure
 
 ```
 clinker-ui/
@@ -150,10 +150,9 @@ clinker-ui/
 ├── test_model.py               # Test suite
 ├── requirements.txt            # Python dependencies
 ├── README.md                   # This file
-└── HOW_TO_RUN.md              # Detailed usage guide
 ```
 
-## 🔧 Troubleshooting
+## Troubleshooting
 
 ### Model is Infeasible
 - Check that total capacity ≥ total demand
@@ -171,16 +170,29 @@ pip install -r requirements.txt
 - Check file is in the project directory
 - Verify file has `.xlsx` extension
 
-## 📝 License
+## License
 
 This project is provided as-is for operations research and optimization purposes.
 
-## 👥 Support
+## Support
 
-For issues or questions:
-1. Check `HOW_TO_RUN.md` for detailed instructions
-2. Review `TESTING_GUIDE.md` for testing help
-3. Examine test data in `create_test_data.py` for format examples
+## HOW TO RUN :
+
+CREATE A VENV
+```bash
+python3 -m venv venv
+
+source venv/bin/activate
+```
+
+```bash
+pip install -r requirements.txt
+```
+
+## RUN
+```bash
+streamlit run app.py
+```
 
 ---
 
