@@ -131,7 +131,7 @@ def main():
     
     # Footer
     st.markdown("---")
-    st.caption("© 2024 Clinker Optimization Model | Operations Research Solution")
+    # st.caption("© 2024 Clinker Optimization Model | Operations Research Solution")
 
 def show_upload_screen():
     """Show initial upload screen with instructions."""
@@ -164,7 +164,7 @@ def show_optimization_interface():
     """Show the main optimization interface."""
     
     # Tabs for different sections
-    tab1, tab2, tab3, tab4 = st.tabs(["🏠 Overview", "⚡ Run Optimization", "📈 Results", "📥 Download"])
+    tab1, tab2, tab3, tab4, tab5 = st.tabs(["🏠 Overview", "⚡ Run Optimization", "📈 Results", "📥 Download", "👤 Admin Dashboard"])
     
     with tab1:
         show_overview_tab()
@@ -177,6 +177,9 @@ def show_optimization_interface():
     
     with tab4:
         show_download_tab()
+    
+    with tab5:
+        show_admin_dashboard()
 
 def show_overview_tab():
     """Show overview of uploaded data."""
@@ -281,7 +284,7 @@ def run_optimization():
         if status == 'Optimal':
             st.session_state.solution_summary = st.session_state.model.get_solution_summary()
             st.success("✅ Optimization completed successfully!")
-            st.balloons()
+            # st.balloons()
         else:
             st.warning(f"⚠️ Model status: {status}")
             if status == 'Infeasible':
@@ -413,6 +416,180 @@ def show_results_tab():
                 fig.update_layout(height=300)
                 st.plotly_chart(fig, use_container_width=True)
     
+    # Demand vs Supply Analysis
+    st.subheader("📊 Demand vs Supply Analysis (per GU, per Time Period)")
+    
+    # Calculate supply for each GU at each time period
+    model = st.session_state.model
+    if model is not None:
+        # Get all GU nodes
+        gu_nodes = sorted(model.gu_codes)
+        time_periods = sorted(model.time_periods)
+        
+        # Prepare data for visualization
+        demand_supply_data = []
+        
+        for gu in gu_nodes:
+            for t in time_periods:
+                # Get demand
+                demand_val = model.demand.get((gu, t), 0.0)
+                
+                # Only process if there's actual demand
+                if demand_val > 0:
+                    # Get unmet demand
+                    unmet_val = summary['unmet_demand'].get((gu, t), 0.0)
+                    
+                    # Ensure unmet doesn't exceed demand (safety check)
+                    unmet_val = min(unmet_val, demand_val)
+                    
+                    # Calculate supplied quantity = demand - unmet
+                    # Supplied represents the quantity actually delivered to meet demand
+                    supplied_val = max(0.0, demand_val - unmet_val)
+                    
+                    # Verify: Supplied + Unmet should equal Demand
+                    # (with small tolerance for floating point errors)
+                    if abs(supplied_val + unmet_val - demand_val) > 0.01:
+                        # If there's a mismatch, recalculate to ensure consistency
+                        supplied_val = demand_val - unmet_val
+                        supplied_val = max(0.0, supplied_val)  # Ensure non-negative
+                    
+                    demand_supply_data.append({
+                        "GU": gu,
+                        "Period": t,
+                        "Demand": demand_val,
+                        "Supplied": supplied_val,
+                        "Unmet": unmet_val
+                    })
+        
+        if demand_supply_data:
+            ds_df = pd.DataFrame(demand_supply_data)
+            
+            # Filter out GUs with no demand across all periods
+            gu_with_demand = ds_df.groupby('GU')['Demand'].sum()
+            gu_with_demand = gu_with_demand[gu_with_demand > 0].index.tolist()
+            ds_df = ds_df[ds_df['GU'].isin(gu_with_demand)]
+            
+            if len(ds_df) == 0:
+                st.info("No demand data available for GU nodes.")
+            else:
+                # Chart type selector
+                chart_type = st.radio(
+                    "Chart Type",
+                    ["Bar Chart", "Line Chart"],
+                    horizontal=True,
+                    key="demand_supply_chart_type"
+                )
+            
+                # Create visualization
+                if chart_type == "Bar Chart":
+                    # Grouped bar chart
+                    fig = go.Figure()
+                    
+                    for gu in sorted(gu_with_demand):
+                        gu_data = ds_df[ds_df['GU'] == gu].sort_values('Period')
+                        
+                        fig.add_trace(go.Bar(
+                            name=f"{gu} - Demand",
+                            x=[f"Period {t}" for t in gu_data['Period']],
+                            y=gu_data['Demand'],
+                            marker_color='#1f77b4',
+                            legendgroup=gu,
+                            legendgrouptitle_text=gu
+                        ))
+                        
+                        fig.add_trace(go.Bar(
+                            name=f"{gu} - Supplied",
+                            x=[f"Period {t}" for t in gu_data['Period']],
+                            y=gu_data['Supplied'],
+                            marker_color='#2ca02c',
+                            legendgroup=gu
+                        ))
+                        
+                        fig.add_trace(go.Bar(
+                            name=f"{gu} - Unmet",
+                            x=[f"Period {t}" for t in gu_data['Period']],
+                            y=gu_data['Unmet'],
+                            marker_color='#d62728',
+                            legendgroup=gu
+                        ))
+                    
+                    fig.update_layout(
+                        title="Demand vs Supply by GU and Time Period",
+                        xaxis_title="Time Period",
+                        yaxis_title="Quantity (Tonnes)",
+                        barmode='group',
+                        height=500,
+                        hovermode='x unified'
+                    )
+                
+                else:  # Line Chart
+                    fig = go.Figure()
+                    
+                    for gu in sorted(gu_with_demand):
+                        gu_data = ds_df[ds_df['GU'] == gu].sort_values('Period')
+                        
+                        fig.add_trace(go.Scatter(
+                            name=f"{gu} - Demand",
+                            x=[f"Period {t}" for t in gu_data['Period']],
+                            y=gu_data['Demand'],
+                            mode='lines+markers',
+                            line=dict(color='#1f77b4', width=2),
+                            marker=dict(size=8),
+                            legendgroup=gu,
+                            legendgrouptitle_text=gu
+                        ))
+                        
+                        fig.add_trace(go.Scatter(
+                            name=f"{gu} - Supplied",
+                            x=[f"Period {t}" for t in gu_data['Period']],
+                            y=gu_data['Supplied'],
+                            mode='lines+markers',
+                            line=dict(color='#2ca02c', width=2),
+                            marker=dict(size=8),
+                            legendgroup=gu
+                        ))
+                        
+                        fig.add_trace(go.Scatter(
+                            name=f"{gu} - Unmet",
+                            x=[f"Period {t}" for t in gu_data['Period']],
+                            y=gu_data['Unmet'],
+                            mode='lines+markers',
+                            line=dict(color='#d62728', width=2, dash='dash'),
+                            marker=dict(size=8),
+                            legendgroup=gu
+                        ))
+                    
+                    fig.update_layout(
+                        title="Demand vs Supply by GU and Time Period",
+                        xaxis_title="Time Period",
+                        yaxis_title="Quantity (Tonnes)",
+                        height=500,
+                        hovermode='x unified'
+                    )
+                
+                st.plotly_chart(fig, use_container_width=True)
+                
+                # Summary table
+                with st.expander("📋 View Detailed Data Table"):
+                    display_df = ds_df.copy()
+                    display_df['Demand'] = display_df['Demand'].apply(lambda x: f"{x:,.2f}")
+                    display_df['Supplied'] = display_df['Supplied'].apply(lambda x: f"{x:,.2f}")
+                    display_df['Unmet'] = display_df['Unmet'].apply(lambda x: f"{x:,.2f}")
+                    display_df = display_df.rename(columns={
+                        'GU': 'GU Code',
+                        'Period': 'Time Period',
+                        'Demand': 'Demand (Tonnes)',
+                        'Supplied': 'Supplied (Tonnes)',
+                        'Unmet': 'Unmet (Tonnes)'
+                    })
+                    st.dataframe(display_df, hide_index=True)
+        else:
+            st.info("No demand data available for GU nodes.")
+    else:
+        st.warning("Model data not available. Please reload the data in the Overview tab.")
+    
+    st.markdown("---")
+    
     # Unmet demand
     if summary['unmet_demand']:
         st.subheader("⚠️ Unmet Demand")
@@ -515,6 +692,225 @@ def show_download_tab():
             file_name="optimization_summary.csv",
             mime="text/csv"
         )
+
+def show_admin_dashboard():
+    """Show admin dashboard with service level metrics and KPIs."""
+    st.header("👤 Admin Dashboard")
+    
+    if st.session_state.solution_summary is None:
+        st.info("👈 Please run the optimization first to view the admin dashboard.")
+        return
+    
+    if st.session_state.model is None:
+        st.warning("Model data not available. Please reload the data in the Overview tab.")
+        return
+    
+    summary = st.session_state.solution_summary
+    model = st.session_state.model
+    
+    # Calculate National Service Level metrics
+    total_demand = sum(model.demand.values())
+    total_unmet = sum(summary['unmet_demand'].values())
+    total_supplied = total_demand - total_unmet
+    
+    supplied_pct = (total_supplied / total_demand * 100) if total_demand > 0 else 0.0
+    unmet_pct = (total_unmet / total_demand * 100) if total_demand > 0 else 0.0
+    
+    # Breach indicator: Consider breached if unmet % > 5% (configurable threshold)
+    breach_threshold = 5.0  # 5% unmet is considered a breach
+    is_breached = unmet_pct > breach_threshold
+    
+    # Layout: Top section with Service Level Summary (TOP LEFT)
+    col1, col2 = st.columns([1, 1])
+    
+    with col1:
+        st.subheader("📊 Service Level Summary")
+        
+        # KPI Tiles
+        st.markdown("""
+        <style>
+        .kpi-tile {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            padding: 1.5rem;
+            border-radius: 10px;
+            color: white;
+            margin-bottom: 1rem;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+        .kpi-label {
+            font-size: 0.9rem;
+            opacity: 0.9;
+            margin-bottom: 0.5rem;
+        }
+        .kpi-value {
+            font-size: 2rem;
+            font-weight: 700;
+            margin: 0;
+        }
+        .kpi-subvalue {
+            font-size: 1rem;
+            opacity: 0.8;
+            margin-top: 0.5rem;
+        }
+        .breach-indicator {
+            padding: 0.5rem 1rem;
+            border-radius: 6px;
+            font-weight: 600;
+            text-align: center;
+            margin-top: 0.5rem;
+        }
+        .breach-yes {
+            background-color: #dc3545;
+            color: white;
+        }
+        .breach-no {
+            background-color: #28a745;
+            color: white;
+        }
+        </style>
+        """, unsafe_allow_html=True)
+        
+        # Total Demand KPI
+        st.markdown(f"""
+        <div class="kpi-tile">
+            <div class="kpi-label">Total Demand</div>
+            <div class="kpi-value">{total_demand:,.0f}</div>
+            <div class="kpi-subvalue">Tonnes</div>
+        </div>
+        """, unsafe_allow_html=True)
+        
+        # Supplied % KPI
+        supplied_color = "#28a745" if supplied_pct >= 95 else "#ffc107" if supplied_pct >= 90 else "#dc3545"
+        st.markdown(f"""
+        <div class="kpi-tile" style="background: linear-gradient(135deg, {supplied_color} 0%, #28a745 100%);">
+            <div class="kpi-label">Supplied %</div>
+            <div class="kpi-value">{supplied_pct:.2f}%</div>
+            <div class="kpi-subvalue">{total_supplied:,.0f} Tonnes Supplied</div>
+        </div>
+        """, unsafe_allow_html=True)
+        
+        # Unmet % KPI
+        unmet_color = "#dc3545" if unmet_pct > 5 else "#ffc107" if unmet_pct > 0 else "#28a745"
+        st.markdown(f"""
+        <div class="kpi-tile" style="background: linear-gradient(135deg, {unmet_color} 0%, #dc3545 100%);">
+            <div class="kpi-label">Unmet %</div>
+            <div class="kpi-value">{unmet_pct:.2f}%</div>
+            <div class="kpi-subvalue">{total_unmet:,.0f} Tonnes Unmet</div>
+        </div>
+        """, unsafe_allow_html=True)
+        
+        # Breach Indicator
+        breach_class = "breach-yes" if is_breached else "breach-no"
+        breach_text = "⚠️ BREACHED" if is_breached else "✅ NO BREACH"
+        breach_message = f"Unmet demand exceeds {breach_threshold}% threshold" if is_breached else f"Unmet demand within acceptable limits (< {breach_threshold}%)"
+        
+        st.markdown(f"""
+        <div class="breach-indicator {breach_class}">
+            <strong>{breach_text}</strong><br>
+            <small>{breach_message}</small>
+        </div>
+        """, unsafe_allow_html=True)
+        
+        # Additional info
+        st.markdown("---")
+        st.caption(f"**Breach Threshold:** {breach_threshold}% unmet demand")
+        st.caption(f"**Current Status:** {'⚠️ Service Level Breached' if is_breached else '✅ Service Level Met'}")
+    
+    with col2:
+        st.subheader("📈 Service Level Visualization")
+        
+        # Service Level Chart
+        if total_demand > 0:
+            # Create a pie chart showing Supplied vs Unmet
+            fig = go.Figure(data=[
+                go.Pie(
+                    labels=['Supplied', 'Unmet'],
+                    values=[total_supplied, total_unmet],
+                    hole=0.4,
+                    marker_colors=['#28a745', '#dc3545'],
+                    textinfo='label+percent',
+                    textfont_size=14,
+                    hovertemplate='<b>%{label}</b><br>Quantity: %{value:,.0f} Tonnes<br>Percentage: %{percent}<extra></extra>'
+                )
+            ])
+            
+            fig.update_layout(
+                title="National Service Level Distribution",
+                height=400,
+                showlegend=True,
+                annotations=[dict(text=f'{supplied_pct:.1f}%<br>Supplied', x=0.5, y=0.5, font_size=16, showarrow=False)]
+            )
+            
+            st.plotly_chart(fig, use_container_width=True)
+            
+            # Summary statistics
+            st.markdown("### 📊 Summary Statistics")
+            stats_df = pd.DataFrame({
+                'Metric': ['Total Demand', 'Total Supplied', 'Total Unmet', 'Supplied %', 'Unmet %'],
+                'Value': [
+                    f"{total_demand:,.0f} Tonnes",
+                    f"{total_supplied:,.0f} Tonnes",
+                    f"{total_unmet:,.0f} Tonnes",
+                    f"{supplied_pct:.2f}%",
+                    f"{unmet_pct:.2f}%"
+                ]
+            })
+            st.dataframe(stats_df, hide_index=True, use_container_width=True)
+        else:
+            st.info("No demand data available.")
+    
+    st.markdown("---")
+    
+    # Additional dashboard sections can be added here
+    st.subheader("🔍 Detailed Analysis")
+    
+    col3, col4 = st.columns(2)
+    
+    with col3:
+        st.markdown("### 📍 Service Level by GU")
+        # Calculate service level per GU
+        gu_service_levels = []
+        for gu in sorted(model.gu_codes):
+            gu_demand = sum([model.demand.get((gu, t), 0.0) for t in model.time_periods])
+            gu_unmet = sum([summary['unmet_demand'].get((gu, t), 0.0) for t in model.time_periods])
+            if gu_demand > 0:
+                gu_supplied_pct = ((gu_demand - gu_unmet) / gu_demand * 100)
+                gu_service_levels.append({
+                    'GU': gu,
+                    'Demand': gu_demand,
+                    'Supplied %': gu_supplied_pct,
+                    'Unmet %': (gu_unmet / gu_demand * 100),
+                    'Status': '✅' if gu_supplied_pct >= 95 else '⚠️' if gu_supplied_pct >= 90 else '❌'
+                })
+        
+        if gu_service_levels:
+            gu_df = pd.DataFrame(gu_service_levels)
+            st.dataframe(gu_df, hide_index=True, use_container_width=True)
+        else:
+            st.info("No GU service level data available.")
+    
+    with col4:
+        st.markdown("### ⏱️ Service Level by Time Period")
+        # Calculate service level per time period
+        period_service_levels = []
+        for t in sorted(model.time_periods):
+            period_demand = sum([model.demand.get((node, t), 0.0) for node in model.all_nodes])
+            period_unmet = sum([summary['unmet_demand'].get((node, t), 0.0) for node in model.all_nodes])
+            if period_demand > 0:
+                period_supplied_pct = ((period_demand - period_unmet) / period_demand * 100)
+                period_service_levels.append({
+                    'Period': t,
+                    'Demand': period_demand,
+                    'Supplied %': period_supplied_pct,
+                    'Unmet %': (period_unmet / period_demand * 100),
+                    'Status': '✅' if period_supplied_pct >= 95 else '⚠️' if period_supplied_pct >= 90 else '❌'
+                })
+        
+        if period_service_levels:
+            period_df = pd.DataFrame(period_service_levels)
+            st.dataframe(period_df, hide_index=True, use_container_width=True)
+        else:
+            st.info("No period service level data available.")
 
 if __name__ == "__main__":
     main()

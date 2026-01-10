@@ -50,10 +50,12 @@ class ClinkerOptimizationModel:
         self.transport_capacity = {}  # (from_iu, to_iugu, transport_code, time_period) -> capacity (if exists)
         self.transport_constraints = []  # List of constraint dictionaries
         self.node_types = {}  # iugu_code -> 'IU' or 'GU'
+        self.holding_cost = {}  # (iugu_code, time_period) -> holding cost
         
         # Decision variables (will be created during model building)
         self.P = {}  # Production: (iu_code, time_period)
         self.X = {}  # Transport: (from_iu, to_iugu, transport_code, time_period)
+        self.K = {}  # Transport multiplier units (integer): (from_iu, to_iugu, transport_code, time_period)
         self.Inv = {}  # Inventory: (iugu_code, time_period)
         self.Unmet = {}  # Unmet demand: (iugu_code, time_period)
         
@@ -258,6 +260,20 @@ class ClinkerOptimizationModel:
                     self.iu_codes.add(iugu_code)
             print(f"  [OK] Processed IUGUType: {len(self.node_types)} node types")
         
+        # Process HoldingCost (if available)
+        if 'HoldingCost' in self.data:
+            df = self.data['HoldingCost']
+            for idx, row in df.iterrows():
+                try:
+                    iugu_code = str(row['IUGU CODE']).strip()
+                    time_period = self._safe_int_convert(row['TIME PERIOD'], f"TIME PERIOD (row {idx+2} in HoldingCost)")
+                    holding_cost_val = float(row['HOLDING COST'])
+                    
+                    self.holding_cost[(iugu_code, time_period)] = holding_cost_val
+                except (ValueError, KeyError) as e:
+                    raise Exception(f"Error processing HoldingCost sheet at row {idx+2}: {str(e)}")
+            print(f"  [OK] Processed HoldingCost: {len(self.holding_cost)} entries")
+        
         # Infer node types for nodes not explicitly listed
         for node in self.all_nodes:
             if node not in self.node_types:
@@ -325,6 +341,14 @@ class ClinkerOptimizationModel:
                 key4 = int(float(key4.strip()))
             normalized_logistics[(key1, key2, key3, int(key4))] = value
         self.logistics = normalized_logistics
+        
+        # Normalize holding_cost dictionary
+        normalized_holding_cost = {}
+        for (key1, key2), value in self.holding_cost.items():
+            if isinstance(key2, str):
+                key2 = int(float(key2.strip()))
+            normalized_holding_cost[(key1, int(key2))] = value
+        self.holding_cost = normalized_holding_cost
         
         # Normalize transport_constraints
         for constraint in self.transport_constraints:
@@ -418,7 +442,7 @@ class ClinkerOptimizationModel:
         # Only create where capacity exists
         self.P = pulp.LpVariable.dicts(
             "Production",
-            [(iu, t) for (iu, t) in self.capacity.keys()],
+            [(iu, t) for (iu, t) in self.capacity.keys()], # The maximum capacity of the IU at time periodd t
             lowBound=0,
             cat='Continuous'
         )
@@ -433,6 +457,17 @@ class ClinkerOptimizationModel:
             cat='Continuous'
         )
         print(f"  [OK] Created {len(self.X)} transport variables")
+        
+        # Transport multiplier unit variables: K[from_iu, to_iugu, transport_code, time_period]
+        # Integer variables representing number of multiplier units
+        # X[route] = multiplier[route] * K[route], where K is integer
+        self.K = pulp.LpVariable.dicts(
+            "TransportUnits",
+            list(self.logistics.keys()),
+            lowBound=0,
+            cat='Integer'
+        )
+        print(f"  [OK] Created {len(self.K)} transport unit variables (integer)")
         
         # Inventory variables: Inv[iugu_code, time_period]
         # Create for all nodes and all time periods
@@ -457,6 +492,19 @@ class ClinkerOptimizationModel:
     
     def _add_constraints(self):
         """Add all constraints to the model."""
+        
+        # 0. Transport quantity multiplier constraints
+        # Ensure X[route] = multiplier[route] * K[route], where K is integer
+        # This makes transport quantities integer multiples of the multiplier
+        constraint_count = 0
+        for route_key in self.logistics.keys():
+            from_iu, to_iugu, trans_code, t = route_key
+            multiplier = self.logistics[route_key][2]  # Get multiplier from logistics data
+            # Constraint: X = multiplier * K
+            self.model += self.X[route_key] == multiplier * self.K[route_key], \
+                         f"TransportMultiplier_{from_iu}_{to_iugu}_{trans_code}_{t}"
+            constraint_count += 1
+        print(f"  [OK] Added {constraint_count} transport multiplier constraints")
         
         # 1. Production capacity constraints
         constraint_count = 0
@@ -538,8 +586,7 @@ class ClinkerOptimizationModel:
                 inbound = []
                 for (from_iu, to_iugu, trans_code, time_t) in self.X.keys():
                     if to_iugu == node and time_t == t:
-                        multiplier = self.logistics[(from_iu, to_iugu, trans_code, time_t)][2]
-                        inbound.append(multiplier * self.X[(from_iu, to_iugu, trans_code, time_t)])
+                        inbound.append(self.X[(from_iu, to_iugu, trans_code, time_t)])  # Don't multiply again!
                 
                 if inbound:
                     rhs_terms.append(pulp.lpSum(inbound))
@@ -623,24 +670,44 @@ class ClinkerOptimizationModel:
         print(f"  [OK] Added {constraint_count} closing stock constraints")
     
     def _set_objective(self):
-        """Set the objective function: minimize total cost."""
+        """
+        Set the objective function: minimize total cost.
+        
+        Objective: minZ = Σ(i,t) PC_i,t · P_i,t + Σ(i,n,k,t) (FC_i,n,k,t + HC_n,t) · QM_i,n,k,t · X_i,n,k,t
+        
+        Where:
+        - PC_i,t = Production cost for IU i at time t
+        - P_i,t = Production variable for IU i at time t
+        - FC_i,n,k,t = Freight cost for transport from IU i to node n using mode k at time t
+        - HC_n,t = Holding cost at node n at time t
+        - QM_i,n,k,t = Quantity multiplier for transport from IU i to node n using mode k at time t
+        - X_i,n,k,t = Transport variable from IU i to node n using mode k at time t
+        """
         
         objective_terms = []
         
-        # Production costs
+        # Production cost terms: Σ(i,t) PC_i,t · P_i,t
         for (iu, t), var in self.P.items():
-            cost = self.production_cost.get((iu, t), 0.0)
-            objective_terms.append(cost * var)
+            if (iu, t) in self.production_cost:
+                prod_cost = self.production_cost[(iu, t)]
+                objective_terms.append(prod_cost * var)
         
-        # Transport costs (freight + handling)
+        # Transport cost terms: Σ(i,n,k,t) (FC_i,n,k,t + HC_n,t) · QM_i,n,k,t · X_i,n,k,t
         for (from_iu, to_iugu, trans_code, t), var in self.X.items():
             freight_cost, handling_cost, multiplier = self.logistics[(from_iu, to_iugu, trans_code, t)]
-            # Total cost = (freight_cost + handling_cost) * quantity
-            total_cost = freight_cost + handling_cost
-            objective_terms.append(total_cost * var)
-        
-        # Inventory holding cost (if available - not in current data, but structure ready)
-        # Could add if inventory cost data becomes available
+            
+            # FC_i,n,k,t = freight_cost (fixed cost)
+            fixed_cost = freight_cost
+            
+            # HC_n,t = holding cost at destination node n at time t (default to 0 if not available)
+            holding_cost = self.holding_cost.get((to_iugu, t), 0.0)
+            
+            # QM_i,n,k,t = multiplier
+            quantity_multiplier = multiplier
+            
+            # Cost term: (FC + HC) * QM * X
+            cost_per_unit = (fixed_cost + holding_cost) * quantity_multiplier
+            objective_terms.append(cost_per_unit * var)
         
         # Large penalty for unmet demand
         PENALTY_UNMET = 10000  # Very large penalty to discourage unmet demand
@@ -651,7 +718,7 @@ class ClinkerOptimizationModel:
         self.model += pulp.lpSum(objective_terms), "Total_Cost"
         
         print(f"  [OK] Objective function set:")
-        print(f"    - Production cost terms: {len(self.P)}")
+        print(f"    - Production cost terms: {len([k for k in self.P.keys() if k in self.production_cost])}")
         print(f"    - Transport cost terms: {len(self.X)}")
         print(f"    - Unmet demand penalty terms: {len(self.Unmet)}")
     
